@@ -17,6 +17,12 @@ description: >-
   app. The same password is the API key, sent in the X-Api-Key header.
 
 
+  The first time you open the dashboard in a browser, it says WAHA is not
+  connected, because it starts with the wrong API key. Under Workers, click the
+  pencil next to WAHA, replace the API Key with the same password and click Save.
+  Each browser needs this once.
+
+
   Other apps on this Umbrel, such as n8n, reach the API at http://waha:3000.
 
 
