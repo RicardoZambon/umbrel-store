@@ -1,0 +1,656 @@
+{
+  "name": "Chatwoot - Cadastro de contato",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "chatwoot-cadastro",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "cad00000-0000-4000-8000-000000000001",
+      "name": "Aviso do Chatwoot",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "cad00000-0000-4000-8000-0000000000ff"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Só segue com mensagens de clientes em conversas que ainda estão com o robô (status \"pending\").\n// Daqui usamos apenas os números de identificação: os dados são lidos de novo na API do Chatwoot,\n// então um aviso falso enviado a este endereço não consegue alterar contatos.\nconst b = $input.first().json.body ?? {};\nif (b.event !== 'message_created' || b.message_type !== 'incoming' || b.private) return [];\nif (b.conversation?.status !== 'pending') return [];\nconst ids = { conta: Number(b.account?.id), conversa: Number(b.conversation?.id), mensagem: Number(b.id) };\nreturn Object.values(ids).every(n => Number.isInteger(n) && n > 0) ? [{ json: ids }] : [];\n"
+      },
+      "id": "cad00000-0000-4000-8000-000000000002",
+      "name": "Filtrar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 6,
+        "unit": "seconds"
+      },
+      "id": "cad00000-0000-4000-8000-000000000003",
+      "name": "Esperar o cliente terminar",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        0
+      ],
+      "webhookId": "cad00000-0000-4000-8000-0000000000fe"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/conversations/{{ $('Filtrar').first().json.conversa }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000004",
+      "name": "Ler conversa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Robô"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/contacts/{{ $('Ler conversa').first().json.meta.sender.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000005",
+      "name": "Ler contato",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Admin"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/conversations/{{ $('Filtrar').first().json.conversa }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000006",
+      "name": "Ler mensagens",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Admin"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== TEXTOS: edite aqui =====\nconst T = {\n  boasVindas: 'Olá! 👋 Seja bem-vindo(a). Para agilizar seu atendimento, vou pedir alguns dados. Eles serão usados apenas para o seu atendimento. Se preferir falar direto com uma pessoa, digite *atendente*.',\n  nome: 'Qual é o seu *nome completo*?',\n  cidade: 'Em qual *cidade* você mora?',\n  email: 'Qual é o seu *e-mail*? Se não quiser informar, digite *pular*.',\n  telefone: 'Qual é o seu *número de WhatsApp*, com DDD?',\n  invalido: {\n    nome: 'Não consegui identificar seu nome.',\n    cidade: 'Não consegui identificar a cidade.',\n    email: 'Esse e-mail não parece válido. Exemplo: nome@exemplo.com',\n    telefone: 'Esse número não parece válido. Exemplo: 11 91234-5678',\n  },\n  fim: 'Obrigado, {nome}! Já registrei seus dados. Um atendente vai responder em breve.',\n  retorno: 'Olá, {nome}! Que bom falar com você de novo. Um atendente vai responder em breve.',\n  atendente: 'Tudo bem! Um atendente vai responder em breve.',\n};\nconst MAX_TENTATIVAS = 3; // depois disso, passa para um atendente\nconst HORAS_PARADO = 12;  // depois disso, repete a pergunta em vez de ler a mensagem como resposta\n// ===== fim da parte editável =====\n\nconst { conta, conversa, mensagem } = $('Filtrar').first().json;\nconst conv = $('Ler conversa').first().json;\nconst contato = $('Ler contato').first().json.payload;\nconst msgs = ($('Ler mensagens').first().json.payload ?? []).filter(m => !m.private).sort((a, b) => a.id - b.id);\n\nconst recebidas = msgs.filter(m => m.message_type === 0);\nconst enviadas = msgs.filter(m => m.message_type === 1);\nconst ultimaEnviada = enviadas.at(-1);\n// Chegou outra mensagem depois desta, ou ela já foi respondida: outra execução cuida do caso.\nif (conv.status !== 'pending' || recebidas.at(-1)?.id !== mensagem || ultimaEnviada?.id > mensagem) return [];\n\nconst attr = contato.custom_attributes ?? {};\nconst extra = contato.additional_attributes ?? {};\nconst estado = conv.custom_attributes ?? {};\nconst horas = m => (Date.now() / 1000 - m.created_at) / 3600;\nconst doRobo = m => m?.sender?.type === 'agent_bot';\nconst saida = { conta, conversa, contatoId: contato.id, contato: null, contatoSemUnicos: null, estado: null, texto: null, abrir: false, aviso: null };\n\n// Grupos, canais e a conversa de avisos do WAHA vão direto para os atendentes, sem perguntas.\nconst chatId = String(attr.waha_whatsapp_chat_id ?? '');\nconst naoEhPessoa = /@(g\\.us|newsletter|broadcast)$/.test(chatId) || chatId.startsWith('whatsapp.integration');\n// Uma pessoa da equipe respondeu há pouco: o robô não interrompe.\nconst equipeAtiva = ultimaEnviada && !doRobo(ultimaEnviada) && horas(ultimaEnviada) < HORAS_PARADO;\nif (naoEhPessoa || equipeAtiva) return [{ json: { ...saida, abrir: true } }];\n\nconst novo = {};\nconst novoAttr = {};\nconst novoExtra = {};\nconst primeiroNome = () => String(novo.name ?? contato.name ?? '').trim().split(/\\s+/)[0];\n\n// Telefone que o WhatsApp informou.\nlet telefone = contato.phone_number || null;\nconst jid = /^(\\d{8,15})(:\\d+)?@(c\\.us|s\\.whatsapp\\.net)$/.exec(attr.waha_whatsapp_jid ?? '');\nif (!telefone && jid) telefone = novo.phone_number = '+' + jid[1];\n\nconst limpar = s => s.replace(/\\s+/g, ' ').trim().replace(/[.!,;]+$/, '');\nconst SAUDACAO = /^(oi+|ol[aá]|opa|e a[ií]|bom dia|boa tarde|boa noite|tudo bem|tudo bom|al[oô])(?=$|[\\s,.!?])[\\s,.!?]*/i;\nconst semSaudacao = s => { let a; do { a = s; s = s.replace(SAUDACAO, ''); } while (s !== a); return s; };\nconst palavras = s => /\\p{L}{2,}/u.test(s) && !/[?@\\d]|https?:/i.test(s) && s.length <= 80;\n\nconst LEITORES = {\n  nome(t) {\n    const n = limpar(semSaudacao(t).replace(/^((o )?meu nome( completo)? [eé]|me chamo|eu me chamo|(eu )?sou (o |a )?|nome:?)\\s+/i, ''));\n    if (!palavras(n)) return false;\n    novo.name = n; novoAttr.cadastro_nome = true; return true;\n  },\n  cidade(t) {\n    const c = limpar(semSaudacao(t).replace(/^((eu )?(moro|sou|vivo|estou)( aqui)? (em|de|da|do|no|na)|cidade( de)?:?|em)\\s+/i, ''));\n    if (!palavras(c)) return false;\n    novoExtra.city = c; return true;\n  },\n  email(t) {\n    const e = /[^\\s@<>,;:]+@[^\\s@<>,;:]+\\.[a-z]{2,}/i.exec(t);\n    if (e) { novo.email = e[0].toLowerCase(); return true; }\n    if (/\\b(pular|n[aã]o (tenho|quero|uso)|sem e-?mail)(?=$|[\\s.,!])/i.test(t)) { novoAttr.cadastro_sem_email = true; return true; }\n    return false;\n  },\n  telefone(t) {\n    let d = t.replace(/\\D/g, '').replace(/^0+/, '');\n    if (d.length === 10 || d.length === 11) d = '55' + d;\n    if (!/^55\\d{10,11}$/.test(d)) return false;\n    telefone = novo.phone_number = '+' + d; return true;\n  },\n};\nconst proxima = () => {\n  if (!(attr.cadastro_nome || novoAttr.cadastro_nome)) return 'nome';\n  if (!(extra.city || novoExtra.city)) return 'cidade';\n  if (!(contato.email || novo.email || attr.cadastro_sem_email || novoAttr.cadastro_sem_email)) return 'email';\n  return telefone ? null : 'telefone';\n};\n\n// Resposta = tudo o que o cliente escreveu desde a última mensagem enviada.\nconst resposta = recebidas.filter(m => m.id > (ultimaEnviada?.id ?? 0)).map(m => m.content ?? '').join(' ').trim();\nconst etapa = LEITORES[estado.cadastro_etapa] ? estado.cadastro_etapa : null;\nlet novaEtapa = null;\nlet tentativas = 0;\n\nif (/^\\W*(quero |falar |com |um |uma |o |a |por favor |preciso |de )*(atendente|humano)\\W*$/i.test(resposta)) {\n  saida.texto = T.atendente; saida.abrir = true;\n} else if (!etapa) {\n  novaEtapa = proxima();\n  if (novaEtapa) saida.texto = T.boasVindas + '\\n\\n' + T[novaEtapa];\n  else { saida.texto = T.retorno; saida.abrir = true; }\n} else if (ultimaEnviada && horas(ultimaEnviada) > HORAS_PARADO) {\n  novaEtapa = etapa; saida.texto = T[etapa];\n} else if (LEITORES[etapa](resposta)) {\n  novaEtapa = proxima();\n  if (novaEtapa) saida.texto = T[novaEtapa];\n  else { saida.texto = T.fim; saida.abrir = true; }\n} else {\n  tentativas = Number(estado.cadastro_tentativas ?? 0) + 1;\n  if (tentativas >= MAX_TENTATIVAS) { saida.texto = T.atendente; saida.abrir = true; }\n  else { novaEtapa = etapa; saida.texto = T.invalido[etapa] + ' ' + T[etapa]; }\n}\nsaida.texto = saida.texto.replace('{nome}', () => primeiroNome());\n\n// Campo WhatsApp do contato: só os números, com código do país. Não troca um valor já preenchido.\nconst redes = extra.social_profiles ?? {};\nif (telefone && !redes.whatsapp) novoExtra.social_profiles = { ...redes, whatsapp: telefone.replace(/\\D/g, '') };\n\n// País: Brasil para telefones +55. Outros números ficam em branco, e um país já preenchido não muda.\nif (telefone?.startsWith('+55') && !extra.country && !extra.country_code) {\n  novoExtra.country = 'Brazil'; // nome em inglês, como na lista de países do Chatwoot\n  novoExtra.country_code = 'BR';\n}\n\nconst comum = {\n  ...(novo.name && { name: novo.name }),\n  ...(Object.keys(novoAttr).length && { custom_attributes: novoAttr }),\n  ...(Object.keys(novoExtra).length && { additional_attributes: novoExtra }),\n};\nconst unicos = { ...(novo.email && { email: novo.email }), ...(novo.phone_number && { phone_number: novo.phone_number }) };\nif (Object.keys({ ...comum, ...unicos }).length) saida.contato = { ...comum, ...unicos };\n\n// O Chatwoot recusa e-mail ou telefone que já esteja em outro contato. Nesse caso salvamos o resto,\n// deixamos uma nota para a equipe e não repetimos a pergunta.\nif (Object.keys(unicos).length) {\n  saida.contatoSemUnicos = { ...comum, custom_attributes: { ...novoAttr, ...(novo.email && { cadastro_sem_email: true }), cadastro_conflito: Object.values(unicos).join(' ') } };\n  saida.aviso = `Cadastro automático: o Chatwoot não aceitou ${Object.values(unicos).join(' e ')}. Provavelmente já existe outro contato com esse dado. Confira e mescle os contatos, se for a mesma pessoa.`;\n}\nsaida.estado = { ...estado, cadastro_etapa: novaEtapa ?? 'fim', cadastro_tentativas: tentativas };\nreturn [{ json: saida }];\n"
+      },
+      "id": "cad00000-0000-4000-8000-000000000007",
+      "name": "Decidir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c7",
+              "leftValue": "={{ !!$('Decidir').first().json.contato }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cad00000-0000-4000-8000-000000000008",
+      "name": "Tem dados para salvar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/contacts/{{ $('Decidir').first().json.contatoId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Decidir').first().json.contato) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000009",
+      "name": "Salvar contato",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -160
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Admin"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c9",
+              "leftValue": "={{ !!$('Decidir').first().json.contatoSemUnicos }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cad00000-0000-4000-8000-000000000010",
+      "name": "Dado repetido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/contacts/{{ $('Decidir').first().json.contatoId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Decidir').first().json.contatoSemUnicos) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000011",
+      "name": "Salvar sem o dado repetido",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        -160
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Admin"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/conversations/{{ $('Filtrar').first().json.conversa }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: $('Decidir').first().json.aviso, private: true }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000012",
+      "name": "Avisar a equipe",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        -160
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Robô"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c12",
+              "leftValue": "={{ !!$('Decidir').first().json.texto }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cad00000-0000-4000-8000-000000000013",
+      "name": "Tem resposta?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/conversations/{{ $('Filtrar').first().json.conversa }}/custom_attributes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ custom_attributes: $('Decidir').first().json.estado }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000014",
+      "name": "Guardar etapa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        -100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Robô"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/conversations/{{ $('Filtrar').first().json.conversa }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: $('Decidir').first().json.texto, message_type: 'outgoing' }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000015",
+      "name": "Responder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        -100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Robô"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c15",
+              "leftValue": "={{ $('Decidir').first().json.abrir }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cad00000-0000-4000-8000-000000000016",
+      "name": "Passar para atendente?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://chatwoot:3000/api/v1/accounts/{{ $('Filtrar').first().json.conta }}/conversations/{{ $('Filtrar').first().json.conversa }}/toggle_status",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'open' }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "cad00000-0000-4000-8000-000000000017",
+      "name": "Abrir conversa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        -100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Chatwoot Robô"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Aviso do Chatwoot": {
+      "main": [
+        [
+          {
+            "node": "Filtrar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar": {
+      "main": [
+        [
+          {
+            "node": "Esperar o cliente terminar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar o cliente terminar": {
+      "main": [
+        [
+          {
+            "node": "Ler conversa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler conversa": {
+      "main": [
+        [
+          {
+            "node": "Ler contato",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler contato": {
+      "main": [
+        [
+          {
+            "node": "Ler mensagens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler mensagens": {
+      "main": [
+        [
+          {
+            "node": "Decidir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decidir": {
+      "main": [
+        [
+          {
+            "node": "Tem dados para salvar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tem dados para salvar?": {
+      "main": [
+        [
+          {
+            "node": "Salvar contato",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tem resposta?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar contato": {
+      "main": [
+        [
+          {
+            "node": "Tem resposta?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dado repetido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dado repetido?": {
+      "main": [
+        [
+          {
+            "node": "Salvar sem o dado repetido",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tem resposta?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar sem o dado repetido": {
+      "main": [
+        [
+          {
+            "node": "Avisar a equipe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avisar a equipe": {
+      "main": [
+        [
+          {
+            "node": "Tem resposta?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tem resposta?": {
+      "main": [
+        [
+          {
+            "node": "Guardar etapa",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Passar para atendente?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar etapa": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder": {
+      "main": [
+        [
+          {
+            "node": "Passar para atendente?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Passar para atendente?": {
+      "main": [
+        [
+          {
+            "node": "Abrir conversa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}
