@@ -1,0 +1,50 @@
+manifestVersion: 1
+id: zambon-waha
+name: WAHA
+tagline: WhatsApp HTTP API you host yourself
+icon: https://raw.githubusercontent.com/devlikeapro/waha/2026.11.1/logo.png
+category: Social
+version: "2026.11.1"
+port: 3041
+description: >-
+  WAHA (WhatsApp HTTP API) connects your WhatsApp account to other software.
+  Link a phone by scanning a QR code, then send and receive messages through a
+  REST API and webhooks. It has a dashboard to manage sessions and a built-in
+  Chatwoot integration.
+
+
+  Sign in to the dashboard as admin with the password Umbrel shows for this
+  app. The same password is the API key, sent in the X-Api-Key header.
+
+
+  Other apps on this Umbrel, such as n8n, reach the API at http://waha:3000.
+
+
+  To use it with the Chatwoot app, enter http://chatwoot:3000 as Chatwoot's
+  address in WAHA. Chatwoot blocks calls to private addresses by default, so
+  replies need SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true in Chatwoot's .env file.
+  The .env.sample of the Chatwoot app explains what that allows.
+
+
+  WAHA is not an official WhatsApp product. WhatsApp can block numbers that use
+  unofficial clients, so avoid bulk messages and consider a separate number.
+
+
+  Linked sessions and settings live in Apps/WAHA in Umbrel's home storage, so
+  they survive uninstalling and reinstalling the app. Anyone who can read that
+  folder can use your linked WhatsApp account. This app runs on amd64 only.
+
+developer: devlikeapro
+website: https://waha.devlike.pro
+submitter: Ricardo Zambon
+submission: https://github.com/RicardoZambon
+repo: https://github.com/devlikeapro/waha
+support: https://github.com/devlikeapro/waha/issues
+gallery: []
+releaseNotes: >-
+  Initial release of WAHA 2026.11.1 for umbrelOS.
+dependencies: []
+path: "/dashboard"
+defaultUsername: "admin"
+defaultPassword: ""
+deterministicPassword: true

@@ -1,0 +1,82 @@
+# Both services join umbrelOS's shared app network, so other apps such as Chatwoot and n8n reach WAHA
+# at http://waha:3000. Service names are prefixed because another app may already answer to "redis".
+
+services:
+  waha:
+    # The gows build has no browser, which keeps memory use low. It is amd64 only; ARM builds have a
+    # separate tag (gows-arm).
+    image: devlikeapro/waha:gows-2026.11.1@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76
+    container_name: waha
+    hostname: waha
+    restart: unless-stopped
+    ports:
+      - "3041:3000"
+    # Containers cannot resolve .local names. WAHA needs this one to download the attachments that
+    # agents send from Chatwoot, whose links start with Chatwoot's own address.
+    extra_hosts:
+      - "${DEVICE_DOMAIN_NAME:-umbrel.local}:host-gateway"
+    depends_on:
+      waha-redis:
+        condition: service_healthy
+    volumes:
+      - ${UMBREL_ROOT}/home/Apps/WAHA/sessions:/app/.sessions:rw
+      - ${UMBREL_ROOT}/home/Apps/WAHA/media:/app/.media:rw
+    env_file:
+      - path: ${UMBREL_ROOT}/home/Apps/WAHA/.env
+        required: false
+      - path: ${APP_DATA_DIR}/.env
+        required: false
+    # Values here override .env, so only settings that must not change are listed. The defaults of the
+    # two addresses are applied in the command below, so .env can change them.
+    environment:
+      TZ: America/Sao_Paulo
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_NAMESPACE: all
+      DEFAULT_PUBLIC_URL: http://${DEVICE_DOMAIN_NAME:-umbrel.local}:3041
+      # One secret for everything: the app password that umbrelOS shows for this app.
+      WAHA_API_KEY: ${APP_PASSWORD}
+      WAHA_API_KEY_PLAIN: ${APP_PASSWORD}
+      WAHA_DASHBOARD_USERNAME: admin
+      WAHA_DASHBOARD_PASSWORD: ${APP_PASSWORD}
+      WHATSAPP_SWAGGER_USERNAME: admin
+      WHATSAPP_SWAGGER_PASSWORD: ${APP_PASSWORD}
+      # Anyone who scans the QR code links their phone, so keep it out of the logs.
+      WAHA_PRINT_QR: "False"
+      WAHA_MEDIA_STORAGE: LOCAL
+      WHATSAPP_FILES_FOLDER: /app/.media
+      # The Chatwoot integration is one of WAHA's "apps", which need Redis.
+      WAHA_APPS_ENABLED: "True"
+      REDIS_URL: redis://:${APP_PASSWORD}@waha-redis:6379
+    command:
+      - sh
+      - -c
+      - |
+        export WAHA_BASE_URL="$${WAHA_BASE_URL:-http://waha:3000}"
+        export WAHA_PUBLIC_URL="$${WAHA_PUBLIC_URL:-$$DEFAULT_PUBLIC_URL}"
+        exec /entrypoint.sh
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ping').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      start_interval: 5s
+      retries: 3
+
+  # Holds queued messages between WhatsApp and Chatwoot, so it is written to disk.
+  waha-redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: waha-redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${APP_PASSWORD}", "--appendonly", "yes"]
+    volumes:
+      - ${UMBREL_ROOT}/home/Apps/WAHA/redis:/data:rw
+    environment:
+      TZ: America/Sao_Paulo
+      REDISCLI_AUTH: ${APP_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
+      retries: 10

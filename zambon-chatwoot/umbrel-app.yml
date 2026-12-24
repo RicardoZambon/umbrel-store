@@ -1,0 +1,49 @@
+manifestVersion: 1
+id: zambon-chatwoot
+name: Chatwoot
+tagline: Open-source customer support inbox for every channel
+icon: https://raw.githubusercontent.com/chatwoot/chatwoot/v4.21.0/public/brand-assets/logo_thumbnail.svg
+category: Social
+version: "4.21.0"
+port: 3040
+description: >-
+  Chatwoot is an open-source customer support platform. It brings live chat,
+  email, WhatsApp, Facebook, Instagram, Telegram and other channels into one
+  shared inbox, with contacts, teams, automations, canned responses, a help
+  center and reports.
+
+
+  This is the Community Edition, which leaves out Chatwoot's paid enterprise
+  features.
+
+
+  The first start creates the database and can take a few minutes. Then open
+  the app and create your administrator account. Do this right after
+  installing: until then, anyone on your network can create it.
+
+
+  To use the website chat widget or channels that need webhooks, Chatwoot must
+  be reachable from the internet, for example through the Cloudflared app. Set
+  its public address and your email server in a .env file inside the Chatwoot
+  folder; .env.sample in the app's repository lists the settings.
+
+
+  The database, uploads and settings live in Apps/Chatwoot in Umbrel's home
+  storage, so they survive uninstalling and reinstalling the app. Chatwoot runs
+  its own PostgreSQL and Redis.
+
+developer: Chatwoot Inc.
+website: https://www.chatwoot.com
+submitter: Ricardo Zambon
+submission: https://github.com/RicardoZambon
+repo: https://github.com/chatwoot/chatwoot
+support: https://github.com/chatwoot/chatwoot/issues
+gallery:
+  - https://raw.githubusercontent.com/chatwoot/chatwoot/v4.21.0/.github/screenshots/dashboard.png
+  - https://raw.githubusercontent.com/chatwoot/chatwoot/v4.21.0/.github/screenshots/dashboard-dark.png
+releaseNotes: >-
+  Initial release of Chatwoot Community Edition 4.21.0 for umbrelOS.
+dependencies: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
